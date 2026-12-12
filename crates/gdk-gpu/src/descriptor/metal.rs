@@ -2854,7 +2854,7 @@ mod tests {
             flags: RootLayout::flags_for(true),
         };
         let container = with_root_signature(TYPED, &layout.serialize()).expect("container");
-        let pipeline = match m.compute_pipeline(&container, false) {
+        let pipeline = match m.compute_pipeline(&container) {
             Ok(p) => p,
             Err(e) if e.contains("MACBOX_MSC_LIB") => {
                 println!("SKIPPED {name}: {e}");
@@ -2969,7 +2969,9 @@ mod tests {
             flags: RootLayout::flags_for(true),
         };
         let container = with_root_signature(BOUNDS, &layout.serialize()).expect("container");
-        let pipeline = match m.compute_pipeline(&container, false) {
+        // Compile the checked variant first. A later request for the
+        // ordinary variant of these same bytes must use its own flags.
+        let checked = match m.compute_pipeline_with_bounds(&container, true) {
             Ok(p) => p,
             Err(e) if e.contains("MACBOX_MSC_LIB") => {
                 println!("SKIPPED {name}: {e}");
@@ -2977,6 +2979,7 @@ mod tests {
             }
             Err(e) => panic!("pipeline: {e}"),
         };
+        let pipeline = m.compute_pipeline(&container).expect("ordinary pipeline");
         // SAFETY: fresh allocations of ours.
         let alloc = || unsafe { VirtualAlloc(std::ptr::null(), 1 << 16, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) } as u64;
         let (data, out, heap) = (alloc(), alloc(), alloc());
@@ -3000,6 +3003,27 @@ mod tests {
         // SAFETY: the heap's first four entries.
         unsafe { std::ptr::copy_nonoverlapping(entries.as_ptr(), heap as *mut Entry, 4) };
         let heap_wrap = m.wrap(heap as *const u8, 1 << 16).expect("wrap the heap");
+        // The second offset is still inside our nonzero allocation, just
+        // beyond the 256-byte views. Check both reads and the write guard.
+        for offset in [128u32, 256] {
+            // SAFETY: private allocation, no submissions in flight.
+            unsafe { std::slice::from_raw_parts_mut(out as *mut u32, 80) }.fill(0x5555_5555);
+            let args: Vec<u8> = [1u32, 2, 3, offset].iter().flat_map(|v| v.to_le_bytes()).collect();
+            let mut s = crate::metal::Stream::default();
+            s.dispatch(checked.handle, checked.threads, (heap_wrap.handle, 0), &args, [1, 1, 1]);
+            let serial = m.submit(&mut s).expect("checked dispatch");
+            assert!(m.wait(serial, std::time::Duration::from_secs(5)) >= serial);
+            assert_eq!(m.errors(), 0);
+            // SAFETY: the GPU finished. The guard is in our allocation.
+            let words = unsafe { std::slice::from_raw_parts(out as *const u32, 80) };
+            let expected = if offset < 256 { 0x1234_5678 } else { 0 };
+            assert_eq!(words[..32], [expected; 32], "raw and typed reads at byte {offset}");
+            assert_eq!(words[64..], [0x5555_5555; 16], "guard at byte 256");
+            if offset == 128 {
+                assert_eq!(words[32..48], [0xdead_beef; 16], "in-range writes");
+            }
+        }
+        m.release(checked.handle);
         let past = 16u32 << 20;
         let arguments: Vec<u8> = [1u32, 2, 3, past].iter().flat_map(|v| v.to_le_bytes()).collect();
         let mut s = crate::metal::Stream::default();
@@ -3071,7 +3095,7 @@ mod tests {
             flags: RootLayout::flags_for(true),
         };
         let container = with_root_signature(OOB_WRITE, &layout.serialize()).expect("container");
-        let pipeline = match m.compute_pipeline(&container, false) {
+        let pipeline = match m.compute_pipeline(&container) {
             Ok(p) => p,
             Err(e) if e.contains("MACBOX_MSC_LIB") => {
                 println!("SKIPPED {name}: {e}");
@@ -3145,7 +3169,7 @@ mod tests {
             flags: RootLayout::flags_for(true),
         };
         let container = with_root_signature(KIND, &layout.serialize()).expect("container");
-        let pipeline = match m.compute_pipeline(&container, false) {
+        let pipeline = match m.compute_pipeline(&container) {
             Ok(p) => p,
             Err(e) if e.contains("MACBOX_MSC_LIB") => {
                 println!("SKIPPED {name}: {e}");

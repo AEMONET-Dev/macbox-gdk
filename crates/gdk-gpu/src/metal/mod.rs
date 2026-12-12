@@ -238,9 +238,15 @@ impl Metal {
         unsafe { self.bridge.call(Call::Release, &mut a) };
     }
 
-    /// A compute pipeline from a DXIL container that carries its root
-    /// signature; `bounds` keeps the converter's bounds checks at any `MACBOX_METAL_FAST_IR` level.
-    pub(crate) fn compute_pipeline(&self, dxil: &[u8], bounds: bool) -> Result<ComputePipeline, String> {
+    /// Use the ordinary converter configuration for synthetic pipelines.
+    #[cfg(test)]
+    pub(crate) fn compute_pipeline(&self, dxil: &[u8]) -> Result<ComputePipeline, String> {
+        self.compute_pipeline_with_bounds(dxil, false)
+    }
+
+    /// A compute pipeline from DXIL carrying its root signature. Set
+    /// `bounds` to keep bounds checks at every `MACBOX_METAL_FAST_IR` level.
+    pub(crate) fn compute_pipeline_with_bounds(&self, dxil: &[u8], bounds: bool) -> Result<ComputePipeline, String> {
         let mut a = PipelineArgs {
             kind: u64::from(bounds) << 32,
             dxil: dxil.as_ptr() as u64,

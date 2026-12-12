@@ -347,7 +347,7 @@ impl MetalPipeline {
             static BOUNDS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
             let list = BOUNDS.get_or_init(|| std::env::var("MACBOX_METAL_BOUNDS_SHADERS").unwrap_or_default());
             let checked = list.split(|c: char| c == ',' || c.is_whitespace()).any(|h| h == "*" || h == stages[0].0.hash);
-            return match m.compute_pipeline(&c, checked) {
+            return match m.compute_pipeline_with_bounds(&c, checked) {
                 Ok(p) => Some(count_made(0, MetalPipeline {
                     compute: true,
                     mesh: false,
